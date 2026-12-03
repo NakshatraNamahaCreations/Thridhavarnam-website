@@ -3,16 +3,19 @@ const nextConfig = {
   reactStrictMode: false,
   images: {
     formats: ['image/avif', 'image/webp'],
-    // Custom loader — Cloudinary-hosted admin uploads are served via
-    // Cloudinary's own on-the-fly transformations (f_auto,q_auto,w_*)
+    // Custom loader — Bunny-hosted admin uploads are served via
+    // Bunny Optimizer's URL query transforms (?width=&format=auto)
     // instead of being pulled through Next's /_next/image optimiser.
-    // Local /public assets still fall through to the default loader.
+    // Cloudinary-hosted legacy URLs still get their own f_auto/q_auto
+    // segment added by the loader so nothing breaks mid-migration.
+    // Local /public assets fall through to the default loader.
     loader: 'custom',
     loaderFile: './lib/image-loader.ts',
-    // Product images live on Cloudinary once uploaded from the admin
-    // panel. Whitelisted here so Next <Image> accepts the src when the
-    // optimiser is turned back on (currently unoptimized:true bypasses).
+    // Product images live on Bunny once uploaded from the admin panel;
+    // older uploads may still point at Cloudinary until the migration
+    // script finishes. Whitelist both so Next <Image> accepts either.
     remotePatterns: [
+      { protocol: 'https', hostname: '*.b-cdn.net', pathname: '/**' },
       { protocol: 'https', hostname: 'res.cloudinary.com', pathname: '/**' },
     ],
     // Cache each optimised variant for a year. Cloudinary urls are

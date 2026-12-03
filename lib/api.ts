@@ -641,17 +641,24 @@ export const authApi = {
 // Given a coupon + a subtotal, return the discount amount in INR (0 if the
 // coupon doesn't apply). Keeps discount math consistent between the cart
 // preview and the checkout popup.
-// Insert Cloudinary transformation params so the browser gets a compressed,
+// Append CDN transformation params so the browser gets a compressed,
 // correctly-sized image instead of the raw full-resolution upload.
-// f_auto  → WebP/AVIF for modern browsers, JPEG fallback for older ones
-// q_auto  → Cloudinary picks the optimal quality level
-// w_N,c_limit → resize to at most N px wide; never upscale
-// Safe to call on non-Cloudinary URLs — returns the original URL unchanged.
-// Skips re-insertion if transformations are already present in the URL.
+// Bunny Optimizer: ?width=N&format=auto&quality=auto
+// Cloudinary legacy: /upload/f_auto,q_auto,w_N,c_limit/
+// Safe to call on URLs that aren't on either CDN — returns them unchanged.
+// Idempotent — skips re-insertion if the transform is already present.
+// The name is kept for backwards-compat with existing call sites.
 export function cloudinaryUrl(url: string | undefined, width = 1920): string {
-  if (!url || !url.includes('res.cloudinary.com')) return url ?? '';
-  if (url.includes('f_auto') || url.includes('q_auto')) return url;
-  return url.replace('/upload/', `/upload/f_auto,q_auto,w_${width},c_limit/`);
+  if (!url) return '';
+  if (url.includes('.b-cdn.net')) {
+    if (url.includes('width=')) return url;
+    return url + (url.includes('?') ? '&' : '?') + `width=${width}`;
+  }
+  if (url.includes('res.cloudinary.com')) {
+    if (url.includes('f_auto') || url.includes('q_auto')) return url;
+    return url.replace('/upload/', `/upload/f_auto,q_auto,w_${width},c_limit/`);
+  }
+  return url;
 }
 
 export function calcCouponDiscount(coupon: BackendCoupon, subtotal: number): number {

@@ -1,12 +1,16 @@
 // Custom next/image loader.
 //
-// For Cloudinary-hosted admin uploads we skip Next's own `/_next/image`
-// optimiser entirely and instead ask Cloudinary to serve a pre-sized,
-// auto-format, auto-quality image straight from their CDN. That avoids
-// the server-side download-then-resize round-trip Next does on first
-// request, which was the real reason admin-added product photos felt
-// slow — Next was pulling the full-size original (4-6 MB) off Cloudinary
-// before it could hand anything to the browser.
+// For Bunny-hosted admin uploads we skip Next's own `/_next/image`
+// optimiser and instead ask Bunny Optimizer to serve a pre-sized,
+// auto-format image straight from the CDN edge. That avoids the
+// server-side download-then-resize round-trip Next does on first
+// request — which was the real reason admin-added product photos felt
+// slow (Next was pulling the full-size original, often 4–6 MB, before
+// it could hand anything to the browser).
+//
+// Legacy Cloudinary URLs are still handled: until the migration script
+// has rewritten every DB field, both hostnames may appear in product
+// data, and both need the same shrink-and-reformat treatment.
 //
 // Local assets (/public/**) are served as-is: with `loader: 'custom'`
 // set globally in next.config.mjs, the built-in `/_next/image` endpoint
@@ -15,6 +19,8 @@
 // is a non-issue in practice.
 
 type LoaderArgs = { src: string; width: number; quality?: number };
+
+const BUNNY_HOST_RE = /^https:\/\/[^/]+\.b-cdn\.net\//;
 
 const CLOUDINARY_RE = /^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload)\/(.+)$/;
 // A Cloudinary transform segment is a comma-separated list of
@@ -29,6 +35,16 @@ export default function imageLoader({ src, width, quality }: LoaderArgs): string
   // Inline data URLs are already the final payload — never route through
   // either optimiser (Next's /_next/image rejects data: URLs outright).
   if (src.startsWith('data:')) return src;
+
+  // Bunny CDN — append optimizer query params. Requires Bunny Optimizer
+  // to be enabled on the pull zone; without it the params are ignored
+  // and the original is served, which is still correct (just larger).
+  if (BUNNY_HOST_RE.test(src)) {
+    const u = new URL(src);
+    u.searchParams.set('width', String(width));
+    if (typeof quality === 'number') u.searchParams.set('quality', String(quality));
+    return u.toString();
+  }
 
   const m = src.match(CLOUDINARY_RE);
   if (m) {
@@ -54,6 +70,6 @@ export default function imageLoader({ src, width, quality }: LoaderArgs): string
     return src;
   }
 
-  // Remote (non-Cloudinary) URL — pass through unchanged.
+  // Remote (non-Bunny, non-Cloudinary) URL — pass through unchanged.
   return src;
 }
