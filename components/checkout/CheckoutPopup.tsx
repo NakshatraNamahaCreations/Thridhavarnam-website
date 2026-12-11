@@ -35,7 +35,7 @@ export default function CheckoutPopup() {
   const { open: cartOpen, closeCart } = useCartDrawer();
   const { openLogin } = useLoginModal();
   const { user, hydrated: authHydrated } = useAuth();
-  const { cart, hydrated, cartSubtotal, clearCart, getProduct } = useShop();
+  const { cart, hydrated, cartSubtotal, clearCart, getProduct, refreshInventory, inventoryState, hasUnavailableItems } = useShop();
   const { selected: selectedAddress, openAddressModal } = useAddresses();
   const { placeOrder } = useOrders();
 
@@ -287,6 +287,12 @@ export default function CheckoutPopup() {
       return;
     }
     setPlacing(true);
+    if (!(await refreshInventory())) {
+      setPlacing(false);
+      window.alert("Stock has changed or could not be verified. Please review your cart.");
+      closeCheckout();
+      return;
+    }
 
     // ── Razorpay flow ──────────────────────────────────────────────────
     // 1. Ask the backend to create a Razorpay order (server-side, uses
@@ -656,7 +662,7 @@ export default function CheckoutPopup() {
 
             <button
               type="submit"
-              disabled={placing || !hydrated}
+              disabled={placing || !hydrated || inventoryState !== "ready" || hasUnavailableItems}
               className="w-full bg-maroon-deep text-ivory py-3 text-sm font-bold tracking-wider uppercase hover:bg-maroon transition-colors disabled:bg-ink/40 disabled:cursor-not-allowed"
             >
               {placing

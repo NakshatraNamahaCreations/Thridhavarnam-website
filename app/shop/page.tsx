@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import ShopView from '@/components/shop/ShopView';
 import ProductCard from '@/components/shop/ProductCard';
+import ProductScrollRestoration from '@/components/shop/ProductScrollRestoration';
 import {
   productsApi,
   storefrontInitApi,
@@ -66,6 +67,7 @@ function ShopFallback({ catalog }: { catalog: Saree[] }) {
   // ShopView will fill in the rest after hydration.
   const visible = catalog.slice(0, 48);
   return (
+    
     <div className="bg-white min-h-screen text-gray-900">
       <div className="max-w-[1720px] mx-auto px-4 lg:px-8 py-4 lg:py-5">
         <nav aria-label="Breadcrumb" className="text-xs text-gray-500 mb-2">
@@ -90,6 +92,7 @@ function ShopFallback({ catalog }: { catalog: Saree[] }) {
         </div>
       </div>
     </div>
+    
   );
 }
 
@@ -112,7 +115,9 @@ function ShopFallback({ catalog }: { catalog: Saree[] }) {
 export default async function ShopPage() {
   const { catalog, occasions, priceBuckets } = await loadShop();
   return (
+    
     <Suspense fallback={<ShopFallback catalog={catalog} />}>
+       <ProductScrollRestoration />
       <ShopView
         initialCatalog={catalog}
         initialOccasions={occasions}

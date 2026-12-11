@@ -250,6 +250,7 @@ export type BackendEnquiry = {
 };
 
 export const productsApi = {
+  availability: (ids: string[]) => request<BackendProduct[]>('/products/availability', { method: 'POST', body: { ids } }),
   list: () => request<BackendProduct[]>('/products', { revalidate: 300 }),
   get: (id: string) => request<BackendProduct>(`/products/${encodeURIComponent(id)}`, { revalidate: 300 }),
 };

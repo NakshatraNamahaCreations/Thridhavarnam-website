@@ -17,7 +17,7 @@ export default function BagPanel({
   heading: { title: string; sub: string };
 }) {
   const {
-    cart, hydrated, cartSubtotal, updateCartQty, removeFromCart, clearCart, getProduct,
+    cart, hydrated, cartSubtotal, updateCartQty, removeFromCart, clearCart, getProduct, inventoryState, hasUnavailableItems, refreshInventory,
   } = useShop();
   const { openLogin } = useLoginModal();
   const { openCheckout } = useCheckoutModal();
@@ -25,15 +25,17 @@ export default function BagPanel({
 
   // Gated checkout: if the user is not signed in, open login first and
   // resume the checkout via the post-login callback.
-  const handleCheckout = () => {
+  const handleCheckout = async () => {
     if (!authHydrated) return;
+    if (!(await refreshInventory())) return;
     if (!user) {
-      openLogin(() => openCheckout());
+      openLogin(() => { void refreshInventory().then(ok => { if (ok) openCheckout(); }); });
       return;
     }
     openCheckout();
   };
 
+  useEffect(() => { if (hydrated) void refreshInventory(); }, [hydrated, refreshInventory]);
   const items = cart
     .map((c) => {
       const saree = getProduct(c.productId);
@@ -71,7 +73,7 @@ export default function BagPanel({
   // Empty state owns the full viewport in Kalki style — centered headline +
   // big CTA + login prompt. No breadcrumb / header chrome that would weigh
   // down a zero-state page.
-  if (hydrated && items.length === 0) {
+  if (hydrated && cart.length === 0) {
     return <EmptyState openLogin={openLogin} />;
   }
 
@@ -140,12 +142,12 @@ export default function BagPanel({
 
                     <div className="flex items-end justify-between gap-3 mt-auto flex-wrap">
                       <div className="flex flex-col gap-1">
-                        <QtyStepper
+                        {saree.stock === 0 ? <span className="text-xs font-semibold text-red-600">Out of stock — no longer available</span> : <QtyStepper
                           qty={qty}
                           onMinus={() => updateCartQty(saree.id, qty - 1)}
                           onPlus={() => updateCartQty(saree.id, qty + 1)}
                           max={saree.stock}
-                        />
+                        />}
                         {typeof saree.stock === 'number' && saree.stock > 0 && qty >= saree.stock && (
                           <span className="text-[0.7rem] text-maroon font-semibold">
                             Only {saree.stock} in stock
@@ -233,10 +235,15 @@ export default function BagPanel({
                 <button
                   type="button"
                   onClick={handleCheckout}
+              disabled={inventoryState !== "ready" || hasUnavailableItems}
+              style={{ opacity: inventoryState !== "ready" || hasUnavailableItems ? 0.5 : 1 }}
                   className="mt-5 block w-full bg-maroon-deep text-ivory py-3 text-sm font-semibold tracking-wide hover:bg-maroon transition-colors text-center"
                 >
                   Proceed to Checkout
                 </button>
+            {inventoryState === "checking" && <p className="text-xs text-center mt-2">Checking stock…</p>}
+            {inventoryState === "error" && <button type="button" className="text-xs text-red-600 underline mt-2" onClick={() => void refreshInventory()}>Unable to verify stock. Retry</button>}
+            {inventoryState === "ready" && hasUnavailableItems && <p className="text-xs text-red-600 mt-2">Remove unavailable items or reduce quantities to continue.</p>}
 
                 <Link
                   href="/shop"
@@ -337,6 +344,7 @@ function QtyStepper({
         onClick={onPlus}
         aria-label="Increase quantity"
         aria-disabled={atCap}
+        disabled={atCap}
         title={atCap ? `Only ${max} in stock` : undefined}
         className={`w-8 h-8 flex items-center justify-center text-ink transition-colors text-base ${
           atCap

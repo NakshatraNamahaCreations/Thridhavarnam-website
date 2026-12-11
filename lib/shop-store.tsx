@@ -7,6 +7,7 @@ import {
   useEffect,
   useMemo,
   useState,
+  useRef,
   type ReactNode,
 } from 'react';
 import { SAREES, type Saree } from './sarees';
@@ -46,6 +47,9 @@ type ShopContextValue = ShopState & {
   hydrated: boolean;
   cartCount: number;
   cartSubtotal: number;
+  inventoryState: "checking" | "ready" | "error";
+  hasUnavailableItems: boolean;
+  refreshInventory: () => Promise<boolean>;
   wishlistCount: number;
 
   // Look up a saree by id — checks fetched backend products first, then
@@ -124,10 +128,46 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const [liveProducts, setLiveProducts] = useState<Record<string, Saree | null>>({});
+  const [inventoryState, setInventoryState] = useState<"checking" | "ready" | "error">("checking");
+  const cartRef = useRef(state.cart);
+  cartRef.current = state.cart;
+  const requestId = useRef(0);
+  const refreshInventory = useCallback(async () => {
+    const seq = ++requestId.current;
+    const cart = cartRef.current;
+    const key = JSON.stringify(cart);
+    setInventoryState("checking");
+    try {
+      const ids = [...new Set(cart.map(i => i.productId))];
+      const rows = ids.length ? await productsApi.availability(ids) : [];
+      if (seq !== requestId.current || key !== JSON.stringify(cartRef.current)) return false;
+      const next: Record<string, Saree | null> = {};
+      for (const id of ids) next[id] = null;
+      for (const row of rows) next[row.id] = backendToSaree(row);
+      setLiveProducts(next);
+      setInventoryState("ready");
+      return cart.length > 0 && cart.every(i => (next[i.productId]?.stock ?? 0) >= i.quantity);
+    } catch {
+      if (seq === requestId.current) setInventoryState("error");
+      return false;
+    }
+  }, []);
+  useEffect(() => {
+    if (!hydrated) return;
+    void refreshInventory();
+    const refresh = () => { if (document.visibilityState === 'visible') void refreshInventory(); };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
+  }, [hydrated, state.cart, refreshInventory]);
+
   const getProduct = useCallback(
     (id: string): Saree | undefined =>
-      backendCatalog.find((s) => s.id === id) ?? SAREES.find((s) => s.id === id),
-    [backendCatalog],
+      liveProducts[id] ?? (liveProducts[id] === null
+        ? { ...(backendCatalog.find(s => s.id === id) ?? SAREES.find(s => s.id === id) ?? SAREES[0]), id, name: backendCatalog.find(s => s.id === id)?.name ?? SAREES.find(s => s.id === id)?.name ?? `Unavailable product (${id})`, stock: 0, image: backendCatalog.find(s => s.id === id)?.image ?? '', images: backendCatalog.find(s => s.id === id)?.images, price: backendCatalog.find(s => s.id === id)?.price ?? 0 }
+        : backendCatalog.find((s) => s.id === id) ?? SAREES.find((s) => s.id === id)),
+    [backendCatalog, liveProducts],
   );
 
   // Persist on every change after hydration
@@ -332,9 +372,10 @@ export function ShopProvider({ children }: { children: ReactNode }) {
   const cartSubtotal = useMemo(() => {
     return state.cart.reduce((sum, item) => {
       const saree = getProduct(item.productId);
-      return sum + (saree?.price ?? 0) * item.quantity;
+      return sum + ((liveProducts[item.productId]?.stock ?? 0) >= item.quantity ? (saree?.price ?? 0) * item.quantity : 0);
     }, 0);
-  }, [state.cart, getProduct]);
+  }, [state.cart, getProduct, liveProducts]);
+  const hasUnavailableItems = state.cart.some(i => (liveProducts[i.productId]?.stock ?? 0) < i.quantity);
 
   const wishlistCount = state.wishlist.length;
 
@@ -345,6 +386,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       hydrated,
       cartCount,
       cartSubtotal,
+      inventoryState, hasUnavailableItems, refreshInventory,
       wishlistCount,
       getProduct,
       addToCart,
@@ -365,6 +407,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       hydrated,
       cartCount,
       cartSubtotal,
+      inventoryState, hasUnavailableItems, refreshInventory,
       wishlistCount,
       getProduct,
       addToCart,

@@ -7,6 +7,7 @@ import { getProductHero } from '@/lib/product-images';
 import { PRODUCT_BLUR_DATA_URL } from '@/lib/image-blur';
 import WishlistButton from '@/components/shop/WishlistButton';
 import AddToCartButton from '@/components/shop/AddToCartButton';
+import { usePathname } from 'next/navigation';
 
 type Saree = (typeof SAREES)[number];
 
@@ -32,8 +33,25 @@ export default function ProductCard({
   const discount = mrp ? Math.round(((mrp - saree.price) / mrp) * 100) : 0;
   const outOfStock = typeof saree.stock === 'number' && saree.stock <= 0;
 
+  const pathname = usePathname();
+
+const saveScrollPosition = () => {
+  sessionStorage.setItem(
+    `product-scroll:${pathname}${window.location.search}`,
+    JSON.stringify({
+      scrollY: window.scrollY,
+      productId: saree.id,
+    })
+  );
+};
+
   return (
-    <Link href={`/shop/${productSlug(saree)}`} className="group block bg-white">
+   <Link
+  href={`/shop/${productSlug(saree)}`}
+  onClick={saveScrollPosition}
+  className="group block bg-white"
+  data-product-id={saree.id}
+>
       <div className="relative aspect-[2/3] overflow-hidden bg-gray-100">
         <Image
           src={getProductHero(saree)}

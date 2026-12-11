@@ -18,7 +18,7 @@ export default function CartDrawer() {
   const { openLogin } = useLoginModal();
   const { user, hydrated: authHydrated } = useAuth();
   const {
-    cart, hydrated, cartSubtotal, updateCartQty, removeFromCart, getProduct,
+    cart, hydrated, cartSubtotal, updateCartQty, removeFromCart, getProduct, inventoryState, hasUnavailableItems, refreshInventory,
   } = useShop();
 
   useScrollLock(open);
@@ -32,6 +32,7 @@ export default function CartDrawer() {
     return () => window.removeEventListener('keydown', onKey);
   }, [open, closeCart]);
 
+  useEffect(() => { if (open && hydrated) void refreshInventory(); }, [open, hydrated, refreshInventory]);
   const items = cart
     .map((c) => {
       const saree = getProduct(c.productId);
@@ -45,10 +46,11 @@ export default function CartDrawer() {
   // visible on the right while the centered popup opens beside it.
   // Gated: if the user is not signed in, open the login modal first and
   // resume the checkout via the post-login callback.
-  const handleCheckout = () => {
+  const handleCheckout = async () => {
     if (!authHydrated) return; // wait for auth state to settle
+    if (!(await refreshInventory())) return;
     if (!user) {
-      openLogin(() => openCheckout());
+      openLogin(() => { void refreshInventory().then(ok => { if (ok) openCheckout(); }); });
       return;
     }
     openCheckout();
@@ -121,7 +123,7 @@ export default function CartDrawer() {
         <div className="flex-1 overflow-y-auto">
           {!hydrated ? (
             <ListSkeleton />
-          ) : items.length === 0 ? (
+          ) : cart.length === 0 ? (
             <EmptyDrawer onClose={closeCart} />
           ) : (
             <ul className="divide-y divide-ink/10">
@@ -168,12 +170,12 @@ export default function CartDrawer() {
                       {formatINR(saree.price * qty)}
                     </div>
                     <div className="mt-auto pt-2 flex items-center justify-between gap-2">
-                      <QtyStepper
+                      {saree.stock === 0 ? <span className="text-xs font-semibold text-red-600">Out of stock — no longer available</span> : <QtyStepper
                         qty={qty}
                         onMinus={() => updateCartQty(saree.id, qty - 1)}
                         onPlus={() => updateCartQty(saree.id, qty + 1)}
                         max={saree.stock}
-                      />
+                      />}
                       {typeof saree.stock === 'number' && saree.stock > 0 && qty >= saree.stock && (
                         <span className="text-[0.65rem] text-maroon font-semibold">
                           Only {saree.stock} left
@@ -202,10 +204,15 @@ export default function CartDrawer() {
             <button
               type="button"
               onClick={handleCheckout}
+              disabled={inventoryState !== "ready" || hasUnavailableItems}
+              style={{ opacity: inventoryState !== "ready" || hasUnavailableItems ? 0.5 : 1 }}
               className="mt-4 w-full bg-maroon-deep text-ivory py-3.5 text-sm font-bold tracking-wider uppercase hover:bg-maroon transition-colors"
             >
               Checkout
             </button>
+            {inventoryState === "checking" && <p className="text-xs text-center mt-2">Checking stock…</p>}
+            {inventoryState === "error" && <button type="button" className="text-xs text-red-600 underline mt-2" onClick={() => void refreshInventory()}>Unable to verify stock. Retry</button>}
+            {inventoryState === "ready" && hasUnavailableItems && <p className="text-xs text-red-600 mt-2">Remove unavailable items or reduce quantities to continue.</p>}
 
             <p className="mt-3 text-[10px] text-ink/55 text-center leading-relaxed">
               By clicking on checkout you agree to our{' '}
@@ -272,6 +279,7 @@ function QtyStepper({
         onClick={onPlus}
         aria-label="Increase quantity"
         aria-disabled={atCap}
+        disabled={atCap}
         title={atCap ? `Only ${max} in stock` : undefined}
         className={`w-7 h-7 flex items-center justify-center text-ink transition-colors text-sm ${
           atCap

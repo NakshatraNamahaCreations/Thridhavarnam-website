@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { SAREES, type Saree } from '@/lib/sarees';
 import ProductCard from './ProductCard';
+import { usePathname } from 'next/navigation';
 
 export default function ProductRail({
   title,
@@ -22,11 +23,44 @@ export default function ProductRail({
   const [canPrev, setCanPrev] = useState(false);
   const [canNext, setCanNext] = useState(true);
 
+   const pathname = usePathname();
+
+const railScrollKey =
+  `product-rail:${pathname}:${title}`;
+
+
   const items: Saree[] = sarees
     ? sarees
     : (ids ?? [])
         .map((id) => SAREES.find((s) => s.id === id))
         .filter((s): s is (typeof SAREES)[number] => Boolean(s));
+
+        useEffect(() => {
+  const el = railRef.current;
+
+  if (!el || items.length === 0) return;
+
+  const saved = sessionStorage.getItem(railScrollKey);
+
+  if (saved !== null) {
+    el.scrollLeft = Number(saved);
+  }
+
+  const savePosition = () => {
+    sessionStorage.setItem(
+      railScrollKey,
+      String(el.scrollLeft)
+    );
+  };
+
+  el.addEventListener('scroll', savePosition, {
+    passive: true,
+  });
+
+  return () => {
+    el.removeEventListener('scroll', savePosition);
+  };
+}, [railScrollKey, items.length]);
 
   useEffect(() => {
     const el = railRef.current;
@@ -54,6 +88,7 @@ export default function ProductRail({
     el.scrollBy({ left: dir * step * 2, behavior: 'smooth' });
   };
 
+ 
   return (
     <section className="bg-white border-t border-gray-200">
       <div className="max-w-[1720px] mx-auto px-4 lg:px-8 py-8 lg:py-10">
