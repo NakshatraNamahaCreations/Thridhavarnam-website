@@ -42,6 +42,12 @@ const SORT_LABELS: Record<Sort, string> = {
   name: 'Name: A to Z',
 };
 
+// Items per page. 24 divides cleanly into the 2 / 3 / 4-column grid
+// breakpoints (12 / 8 / 6 rows respectively) so no page ends on a ragged
+// half-row. Big enough to feel like a browse, small enough to keep the
+// initial scroll height manageable on phones.
+const PAGE_SIZE = 24;
+
 // "Sale" is controlled from the admin panel — a saree appears here only if
 // the admin ticked the "Sale" flag on it.
 const isOnSale = (s: Saree) => Array.isArray(s.flags) && s.flags.includes('sale');
@@ -166,6 +172,11 @@ export default function ShopView({
   const sort: Sort =
     rawSort && rawSort in SORT_LABELS ? (rawSort as Sort) : 'curated';
 
+  // Current page from the URL — 1-indexed. Non-numeric / <1 values collapse
+  // to 1. Later effects re-clamp against `totalPages` so a filter change
+  // that shrinks the result set can't orphan the user on an empty page.
+  const requestedPage = Math.max(1, parseInt(searchParams.get('page') ?? '', 10) || 1);
+
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
 
   // Catalogue is 100% backend-driven — no static SAREES fallback. `null`
@@ -229,6 +240,9 @@ export default function ShopView({
         new URLSearchParams(searchParams.toString()),
         next,
       );
+      // Filter changes narrow or widen the result set; stay on page 1 so
+      // the user doesn't land past the end of the new results.
+      params.delete('page');
       updateUrl(params);
     },
     [searchParams, updateUrl],
@@ -243,7 +257,32 @@ export default function ShopView({
       const params = new URLSearchParams(searchParams.toString());
       if (s === 'curated') params.delete('sort');
       else params.set('sort', s);
+      // A re-sort shuffles the whole list; same reasoning as a filter change.
+      params.delete('page');
       updateUrl(params);
+    },
+    [searchParams, updateUrl],
+  );
+
+  // Ref targeted by the page-change scroll. Living on the grid wrapper
+  // (not the window) keeps the browser-nav scrollRestoration behaviour
+  // intact for back/forward navigation — we only override on explicit
+  // pager clicks.
+  const gridTopRef = useRef<HTMLDivElement | null>(null);
+
+  const goToPage = useCallback(
+    (n: number) => {
+      const params = new URLSearchParams(searchParams.toString());
+      if (n <= 1) params.delete('page');
+      else params.set('page', String(n));
+      updateUrl(params);
+      // Defer so the URL update + re-render settles before we scroll;
+      // otherwise the scroll runs against the pre-paged DOM and lands
+      // slightly off. `requestAnimationFrame` is enough — a full tick
+      // would feel laggy on fast devices.
+      requestAnimationFrame(() => {
+        gridTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
     },
     [searchParams, updateUrl],
   );
@@ -327,6 +366,29 @@ export default function ShopView({
     for (const s of items) (isOOS(s) ? outOfStock : inStock).push(s);
     return inStock.concat(outOfStock);
   }, [filters, sort, catalog]);
+
+  // ── Pagination ────────────────────────────────────────────────────────
+  // `totalPages` is at least 1 so the "Page X of Y" label never shows
+  // "Page 1 of 0" on an empty filter state. `page` clamps the URL value
+  // against the live result count so a stale ?page=5 bookmark still
+  // renders something sensible.
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const page = Math.min(requestedPage, totalPages);
+  const paged = useMemo(
+    () => filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+    [filtered, page],
+  );
+  // If the URL says ?page=5 but filters have shrunk the results to two
+  // pages, rewrite the URL to the last real page so a reload or share
+  // link doesn't dump the visitor into an empty view.
+  useEffect(() => {
+    if (requestedPage > totalPages) {
+      const params = new URLSearchParams(searchParams.toString());
+      if (totalPages <= 1) params.delete('page');
+      else params.set('page', String(totalPages));
+      updateUrl(params);
+    }
+  }, [requestedPage, totalPages, searchParams, updateUrl]);
 
   // ── Pre-computed counts for the filter rail ───────────────────────────
   const counts = useMemo(() => {
@@ -550,7 +612,10 @@ export default function ShopView({
             />
           </div>
 
-          <div className="flex-1 min-w-0">
+          {/* scroll-mt offsets the sticky "Sort + filter bar" (~52px tall)
+              so the page-change scroll lands at the first product card
+              instead of under the bar. */}
+          <div className="flex-1 min-w-0 scroll-mt-20" ref={gridTopRef}>
             {filtered.length === 0 ? (
               (() => {
                 // "Coming Soon" panel fires only when the user is looking at
@@ -609,14 +674,21 @@ export default function ShopView({
                 );
               })()
             ) : (
-              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-x-3 gap-y-6 lg:gap-x-4 lg:gap-y-7">
-                {filtered.map((saree, i) => (
-                  <Fragment key={saree.id}>
-                    <ProductCard saree={saree} priority={i < 4} />
-                    {i === 7 && filtered.length > 8 && <TrustBanner />}
-                  </Fragment>
-                ))}
-              </div>
+              <>
+                <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-x-3 gap-y-6 lg:gap-x-4 lg:gap-y-7">
+                  {paged.map((saree, i) => (
+                    <Fragment key={saree.id}>
+                      <ProductCard saree={saree} priority={i < 4} />
+                      {/* TrustBanner was previously a one-time reassurance
+                          woven into the first viewport of cards. Keep that
+                          behaviour on the first page only — repeating it on
+                          every paged view would read as noise. */}
+                      {page === 1 && i === 7 && filtered.length > 8 && <TrustBanner />}
+                    </Fragment>
+                  ))}
+                </div>
+                <PageNav page={page} totalPages={totalPages} onChange={goToPage} />
+              </>
             )}
           </div>
         </div>
@@ -671,6 +743,75 @@ export default function ShopView({
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * Shop grid pager. Hidden when everything fits on one page; otherwise
+ * renders Prev / windowed numbers (with ellipsis gaps) / Next. The "…"
+ * gaps appear only when there's actually a jump in the number sequence
+ * so a 4-page site shows "1 2 3 4" rather than "1 … 2 3 4".
+ */
+function PageNav({
+  page,
+  totalPages,
+  onChange,
+}: {
+  page: number;
+  totalPages: number;
+  onChange: (n: number) => void;
+}) {
+  if (totalPages <= 1) return null;
+
+  // Window of page numbers to render: first, last, current, and current±1.
+  // A set drops duplicates near the edges (e.g. page=2 would otherwise
+  // repeat "1").
+  const windowed: number[] = [...new Set([1, totalPages, page, page - 1, page + 1])]
+    .filter((n) => n >= 1 && n <= totalPages)
+    .sort((a, b) => a - b);
+
+  return (
+    <nav
+      aria-label="Shop pagination"
+      className="mt-8 lg:mt-10 flex items-center justify-center gap-2 flex-wrap text-sm"
+    >
+      <button
+        type="button"
+        onClick={() => onChange(page - 1)}
+        disabled={page === 1}
+        className="px-3 py-1.5 border border-gray-300 font-semibold text-gray-900 hover:border-gray-900 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-gray-300"
+      >
+        ‹ Prev
+      </button>
+      {windowed.map((n, i) => {
+        const gap = i > 0 && n - windowed[i - 1] > 1;
+        return (
+          <Fragment key={n}>
+            {gap && <span aria-hidden className="px-1 text-gray-500">…</span>}
+            <button
+              type="button"
+              onClick={() => onChange(n)}
+              aria-current={n === page ? 'page' : undefined}
+              className={
+                n === page
+                  ? 'min-w-[2.25rem] px-3 py-1.5 bg-gray-900 text-white font-bold'
+                  : 'min-w-[2.25rem] px-3 py-1.5 border border-gray-300 font-semibold text-gray-900 hover:border-gray-900'
+              }
+            >
+              {n}
+            </button>
+          </Fragment>
+        );
+      })}
+      <button
+        type="button"
+        onClick={() => onChange(page + 1)}
+        disabled={page === totalPages}
+        className="px-3 py-1.5 border border-gray-300 font-semibold text-gray-900 hover:border-gray-900 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-gray-300"
+      >
+        Next ›
+      </button>
+    </nav>
   );
 }
 
